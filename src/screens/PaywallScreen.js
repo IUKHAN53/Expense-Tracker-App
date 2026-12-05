@@ -38,7 +38,7 @@ export default function PaywallScreen({ navigation }) {
     if (!plan) return;
     setBusy(true);
     try {
-      await buy(plan);
+      if ((await buy(plan)) === 'pending') toast.info('Payment pending. Pro turns on as soon as Google confirms it.');
     } catch (e) {
       toast.error(e?.message || 'The purchase didn’t go through.');
     } finally {

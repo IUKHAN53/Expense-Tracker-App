@@ -20,7 +20,7 @@ export default function SettingsScreen() {
   const { currency, monthStart, setMonthStart } = useApp();
   const [pickingDay, setPickingDay] = useState(false);
   const ccy = useCurrency();
-  const { pro } = usePro();
+  const { pro, manage } = usePro();
   const [lastBackup, setLastBackup] = useState(null);
   const [shareOpen, setShareOpen] = useState(false);
 
@@ -36,7 +36,7 @@ export default function SettingsScreen() {
         <Text style={[type.title, styles.title]}>Settings</Text>
 
         <Group title="Kharcha Pro">
-          <Row title={pro ? 'Pro is active' : 'Get Kharcha Pro'} value={pro ? 'Manage' : 'Receipt scans'} onPress={() => navigation.navigate('Paywall')} last />
+          <Row title={pro ? 'Pro is active' : 'Get Kharcha Pro'} value={pro ? 'Manage' : 'Receipt scans'} onPress={() => (pro ? manage() : navigation.navigate('Paywall'))} last />
         </Group>
 
         <Group title="Your data">

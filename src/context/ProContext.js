@@ -1,6 +1,7 @@
 import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
+import { AppState } from 'react-native';
 import {
-  endConnection, fetchProducts, finishTransaction, getAvailablePurchases, initConnection,
+  deepLinkToSubscriptions, endConnection, fetchProducts, finishTransaction, getAvailablePurchases, initConnection,
   purchaseErrorListener, purchaseUpdatedListener, requestPurchase,
 } from 'expo-iap';
 
@@ -9,6 +10,12 @@ export const PRO_SKU = 'kharcha_pro';
 const ProContext = createContext({ pro: false, token: null, plans: [], ready: false });
 
 const isPro = (p) => p?.productId === PRO_SKU && p.purchaseState === 'purchased';
+const isPending = (p) => p?.productId === PRO_SKU && p.purchaseState === 'pending';
+
+// Unacknowledged subscriptions are refunded by Play (after 3 days; minutes for test cards).
+const acknowledge = (purchase) => (purchase.isAcknowledgedAndroid
+  ? Promise.resolve()
+  : finishTransaction({ purchase, isConsumable: false }).catch(() => {}));
 
 /** One entry per base plan: the trial offer if Play says the user is eligible, else the plain plan. */
 function toPlans(product) {
@@ -37,32 +44,55 @@ function toPlans(product) {
  * scan server, which verifies it with Google; this context only drives the UI.
  */
 export function ProProvider({ children }) {
-  const [state, setState] = useState({ pro: false, token: null, plans: [], ready: false, error: null });
+  const [state, setState] = useState({ pro: false, pending: false, token: null, plans: [], ready: false, error: null });
   const waiters = useRef([]);
+  const grants = useRef(0); // bumps on every grant, so a slower refresh can't undo a fresh purchase
 
+  const grant = useCallback((purchase) => {
+    grants.current += 1;
+    setState((s) => ({ ...s, pro: true, pending: false, token: purchase.purchaseToken ?? s.token }));
+    waiters.current.splice(0).forEach((w) => w.resolve(true));
+  }, []);
+
+  /** Re-reads what Play says this Google account owns. Also catches purchases the listener missed. */
   const refresh = useCallback(async () => {
     try {
-      const owned = (await getAvailablePurchases()).find(isPro);
-      setState((s) => ({ ...s, pro: !!owned, token: owned?.purchaseToken ?? null }));
+      const seen = grants.current;
+      const all = await getAvailablePurchases();
+      const owned = all.find(isPro);
+      if (owned) {
+        await acknowledge(owned);
+        grant(owned);
+      } else if (seen === grants.current) {
+        setState((s) => ({ ...s, pro: false, token: null, pending: all.some(isPending) }));
+      }
       return !!owned;
     } catch {
       return false;
     }
-  }, []);
+  }, [grant]);
 
   useEffect(() => {
     let alive = true;
     const subs = [
       purchaseUpdatedListener(async (purchase) => {
+        if (isPending(purchase)) {
+          // Slow/declined-later payment methods: Play sends 'purchased' later (or we find it on refresh).
+          setState((s) => ({ ...s, pending: true }));
+          waiters.current.splice(0).forEach((w) => w.resolve('pending'));
+          return;
+        }
         if (!isPro(purchase)) return;
-        // Unacknowledged subscriptions are refunded by Play after 3 days.
-        try { await finishTransaction({ purchase, isConsumable: false }); } catch {}
-        setState((s) => ({ ...s, pro: true, token: purchase.purchaseToken ?? s.token }));
-        waiters.current.splice(0).forEach((w) => w.resolve(true));
+        await acknowledge(purchase);
+        grant(purchase);
       }),
-      purchaseErrorListener((err) => {
+      purchaseErrorListener(async (err) => {
+        // Already subscribed on this Google account (e.g. monthly while picking yearly): just turn Pro on.
+        if (err.code === 'already-owned' && (await refresh())) return;
         waiters.current.splice(0).forEach((w) => (err.code === 'user-cancelled' ? w.resolve(false) : w.reject(err)));
       }),
+      // Back from Play / the background: pick up finished, pending or expired subscriptions.
+      AppState.addEventListener('change', (st) => { if (st === 'active') refresh(); }),
     ];
     (async () => {
       try {
@@ -94,7 +124,7 @@ export function ProProvider({ children }) {
   }), []);
 
   return (
-    <ProContext.Provider value={{ ...state, buy, restore: refresh }}>
+    <ProContext.Provider value={{ ...state, buy, restore: refresh, manage: () => deepLinkToSubscriptions({ skuAndroid: PRO_SKU, packageNameAndroid: 'com.iukhan.kharcha' }).catch(() => {}) }}>
       {children}
     </ProContext.Provider>
   );
