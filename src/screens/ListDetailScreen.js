@@ -6,7 +6,8 @@ import { getDb } from '../db';
 import { errorMessage } from '../support/errors';
 import { grouped } from '../support/currency';
 import { on, EVENTS } from '../support/events';
-import { colors, currentMonthKey, fonts, monthLabel, shiftMonth, type } from '../theme';
+import { monthBounds } from '../db/month';
+import { colors, currentMonthKey, fonts, monthLabel, monthName, shiftMonth, type } from '../theme';
 import { useCurrency } from '../hooks/useMoney';
 import { ActionBar, Caps, dayGroup, EntryRow, IconButton, openEntry, PrimaryAction } from '../components/kit';
 import { EmptyState, Loading } from '../components/ui';
@@ -71,7 +72,8 @@ export default function ListDetailScreen({ route, navigation }) {
   const budget = list.monthly_budget;
   const pct = budget ? Math.min(total / budget, 1) : 0;
   const now = new Date();
-  const daysLeft = new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate() - now.getDate();
+  // Days left in this cycle after today (0 on its last day).
+  const daysLeft = Math.round((monthBounds(month)[1] - new Date(now.getFullYear(), now.getMonth(), now.getDate())) / 86400000) - 1;
   const top = byCategory[0]?.[1] || 1;
 
   return (
@@ -85,7 +87,7 @@ export default function ListDetailScreen({ route, navigation }) {
             <Pressable onPress={() => setMonth((m) => shiftMonth(m, -1))} hitSlop={10} accessibilityLabel="Previous month" style={styles.monthBtn}>
               <Ionicons name="chevron-back" size={18} color={colors.ink} />
             </Pressable>
-            <Caps>{list.name} · {isCurrent ? monthLabel(month).split(' ')[0] : monthLabel(month)}</Caps>
+            <Caps>{list.name} · {isCurrent ? monthName(month) : monthLabel(month)}</Caps>
             <Pressable
               onPress={() => setMonth((m) => shiftMonth(m, 1))}
               disabled={isCurrent}

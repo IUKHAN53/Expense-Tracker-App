@@ -15,6 +15,8 @@ import ManageCategoriesScreen from '../screens/ManageCategoriesScreen';
 import CurrencyPickerScreen from '../screens/CurrencyPickerScreen';
 import ScanScreen from '../screens/ScanScreen';
 import ReportsScreen from '../screens/ReportsScreen';
+import IncomeEntryScreen from '../screens/IncomeEntryScreen';
+import IncomesScreen from '../screens/IncomesScreen';
 import PaywallScreen from '../screens/PaywallScreen';
 
 const Stack = createNativeStackNavigator();
@@ -75,6 +77,8 @@ export default function RootNavigator() {
             options={{ title: 'New refill', presentation: 'modal' }}
           />
           <Stack.Screen name="Reports" component={ReportsScreen} options={{ title: 'Reports' }} />
+          <Stack.Screen name="Incomes" component={IncomesScreen} options={{ title: 'Income' }} />
+          <Stack.Screen name="IncomeEntry" component={IncomeEntryScreen} options={{ title: 'New income', presentation: 'modal' }} />
           <Stack.Screen name="Scan" component={ScanScreen} options={{ title: 'Scan receipt', presentation: 'modal' }} />
           <Stack.Screen name="Paywall" component={PaywallScreen} options={{ title: '', presentation: 'modal' }} />
           <Stack.Screen name="Settings" component={SettingsScreen} options={{ title: '' }} />

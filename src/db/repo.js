@@ -4,7 +4,7 @@
 // Table/column names are only ever taken from the whitelists below; values
 // always go through bound parameters.
 
-import { monthKey, monthRange, toIso } from './month.js';
+import { dayKey, monthKey, monthRange, toIso } from './month.js';
 import { splitByWeights } from './split.js';
 import { buildFuel } from './fuel.js';
 import { SNAPSHOT_SCHEMA, validateSnapshot } from './snapshot.js';
@@ -14,6 +14,7 @@ const NOW_SQL = "strftime('%Y-%m-%dT%H:%M:%fZ','now')";
 
 const LIST_COLS = ['name', 'type', 'color', 'icon', 'monthly_budget', 'sort_order', 'is_active'];
 const CAT_COLS = ['name', 'icon', 'color'];
+const INCOME_COLS = ['amount', 'source', 'spending_list_id', 'received_at', 'notes'];
 const ENTRY_COLS = [
   'spending_list_id', 'category_id', 'item_name', 'amount', 'original_amount', 'original_currency',
   'fx_rate', 'quantity', 'unit', 'purchased_at', 'source', 'notes', 'fuel_liters', 'fuel_rate',
@@ -358,6 +359,64 @@ export function createRepo(db, { uuid }) {
     },
   };
 
+  /** Income validation: positive amount, a source, optional list, a real date. */
+  function checkIncome(row, partial) {
+    if (!partial || 'amount' in row) {
+      const a = Number(row.amount);
+      if (!Number.isFinite(a) || a <= 0) throw new Error('Enter an amount.');
+      row.amount = r2(a);
+    }
+    if (!partial || 'source' in row) {
+      const s = String(row.source ?? '').trim();
+      if (!s) throw new Error('Pick where the money came from.');
+      row.source = s.slice(0, 100);
+    }
+    if ('spending_list_id' in row && row.spending_list_id != null) row.spending_list_id = Number(row.spending_list_id);
+    if (!partial || 'received_at' in row) row.received_at = toIso(row.received_at);
+  }
+
+  const INCOME_SELECT = `SELECT i.*, l.name AS l_name FROM incomes i LEFT JOIN spending_lists l ON l.id = i.spending_list_id`;
+  const presentIncome = (i) => ({
+    id: i.id, amount: i.amount, source: i.source, notes: i.notes, received_at: i.received_at,
+    spending_list_id: i.spending_list_id, spending_list: i.spending_list_id ? { id: i.spending_list_id, name: i.l_name } : null,
+  });
+
+  const incomes = {
+    /** Incomes in a month cycle ({ month }) or a range ({ from, to }), newest first. */
+    async list(f = {}) {
+      const [from, to] = f.month || !(f.from && f.to) ? monthRange(f.month) : [toIso(f.from), toIso(f.to)];
+      const rows = await db.getAllAsync(
+        `${INCOME_SELECT} WHERE i.received_at >= ? AND i.received_at < ? ORDER BY i.received_at DESC, i.id DESC`,
+        [from, to],
+      );
+      const data = rows.map(presentIncome);
+      return { data, total: r2(data.reduce((s, i) => s + i.amount, 0)) };
+    },
+    async create(input) {
+      const row = pick(input, INCOME_COLS);
+      checkIncome(row, false);
+      const id = await insert('incomes', row);
+      return { data: presentIncome(await db.getFirstAsync(`${INCOME_SELECT} WHERE i.id = ?`, [id])) };
+    },
+    async update(id, input) {
+      await mustExist('incomes', id, 'Income');
+      const row = pick(input, INCOME_COLS);
+      checkIncome(row, true);
+      await patch('incomes', id, row);
+      return { data: presentIncome(await db.getFirstAsync(`${INCOME_SELECT} WHERE i.id = ?`, [id])) };
+    },
+    async remove(id) {
+      const row = await db.getFirstAsync('SELECT * FROM incomes WHERE id = ?', [id]);
+      await db.runAsync('DELETE FROM incomes WHERE id = ?', [id]);
+      return { message: 'Income deleted.', row };
+    },
+    async restore(row) {
+      if (!row?.id) throw new Error('Nothing to restore.');
+      await insert('incomes', row);
+      return { data: presentIncome(await db.getFirstAsync(`${INCOME_SELECT} WHERE i.id = ?`, [row.id])) };
+    },
+  };
+
   async function summary({ month } = {}) {
     const key = /^\d{4}-\d{2}$/.test(month || '') ? month : monthKey();
     const [from, to] = monthRange(key);
@@ -370,17 +429,18 @@ export function createRepo(db, { uuid }) {
        GROUP BY e.category_id ORDER BY total DESC`,
       [from, to],
     );
-    const [y, m] = key.split('-').map(Number);
-    const lastDay = new Date(y, m, 0).getDate();
     return {
       month: key,
-      from: `${key}-01`,
-      to: `${key}-${String(lastDay).padStart(2, '0')}`,
+      from: dayKey(new Date(from)),
+      to: dayKey(new Date(new Date(to) - 86400000)),
       grand_total: r2(listRows.reduce((s, l) => s + l.month_total, 0)),
       lists: listRows.map(({ id, name, type, color, monthly_budget, month_total, budget_remaining }) => ({
         id, name, type, color, monthly_budget, total: month_total, budget_remaining,
       })),
       by_category: byCategory.map((c) => ({ ...c, total: r2(c.total) })),
+      income_total: r2((await db.getFirstAsync(
+        'SELECT COALESCE(SUM(amount), 0) AS t FROM incomes WHERE received_at >= ? AND received_at < ?', [from, to],
+      )).t),
     };
   }
 
@@ -412,19 +472,22 @@ export function createRepo(db, { uuid }) {
 
   /** Whole ledger as a plain snapshot (see snapshot.js). */
   async function exportAll() {
-    const [listRows, catRows, entryRows] = await Promise.all([
+    const [listRows, catRows, entryRows, incomeRows] = await Promise.all([
       db.getAllAsync(`SELECT id, ${LIST_COLS.join(', ')} FROM spending_lists ORDER BY id`),
       db.getAllAsync(`SELECT id, ${CAT_COLS.join(', ')} FROM categories ORDER BY id`),
       db.getAllAsync(`SELECT id, ${ENTRY_COLS.join(', ')}, split_group_id FROM entries ORDER BY id`),
+      db.getAllAsync(`SELECT id, ${INCOME_COLS.join(', ')} FROM incomes ORDER BY id`),
     ]);
     return {
       app: 'kharcha',
       schema: SNAPSHOT_SCHEMA,
       exported_at: new Date().toISOString(),
       currency: await settings.get('currency'),
+      month_start_day: Number(await settings.get('month_start_day')) || 1,
       lists: listRows,
       categories: catRows,
       entries: entryRows,
+      incomes: incomeRows,
     };
   }
 
@@ -435,19 +498,22 @@ export function createRepo(db, { uuid }) {
   async function replaceAll(raw) {
     const snap = validateSnapshot(raw);
     await db.withTransactionAsync(async () => {
-      await db.execAsync('DELETE FROM entries; DELETE FROM spending_lists; DELETE FROM categories;');
+      await db.execAsync('DELETE FROM entries; DELETE FROM incomes; DELETE FROM spending_lists; DELETE FROM categories;');
       for (const l of snap.lists) await insert('spending_lists', l);
       for (const c of snap.categories) await insert('categories', c);
       for (const e of snap.entries) await insert('entries', e);
+      for (const i of snap.incomes) await insert('incomes', i);
       if (snap.currency) await settings.set('currency', snap.currency);
+      if (snap.month_start_day) await settings.set('month_start_day', String(snap.month_start_day));
     });
     return {
       lists: snap.lists.length,
       categories: snap.categories.length,
       entries: snap.entries.length,
+      incomes: snap.incomes.length,
       currency: snap.currency,
     };
   }
 
-  return { lists, categories, entries, summary, fuel, settings, exportAll, replaceAll };
+  return { lists, categories, entries, incomes, summary, fuel, settings, exportAll, replaceAll };
 }

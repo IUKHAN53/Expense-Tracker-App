@@ -1,5 +1,5 @@
 import React, { useCallback, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useFocusEffect, useNavigation } from '@react-navigation/native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -11,12 +11,14 @@ import { useCurrency } from '../hooks/useMoney';
 import { Caps } from '../components/kit';
 import { ShareSheet } from '../components/ShareSheet';
 import { colors, fonts, formatDate, type } from '../theme';
+import { emit, EVENTS } from '../support/events';
 import { expo } from '../../app.json';
 
 export default function SettingsScreen() {
   const navigation = useNavigation();
   const insets = useSafeAreaInsets();
-  const { currency } = useApp();
+  const { currency, monthStart, setMonthStart } = useApp();
+  const [pickingDay, setPickingDay] = useState(false);
   const ccy = useCurrency();
   const { pro } = usePro();
   const [lastBackup, setLastBackup] = useState(null);
@@ -45,6 +47,7 @@ export default function SettingsScreen() {
 
         <Group title="Privacy & app">
           <Row title="Currency" value={`${currency} · ${ccy.symbol}`} onPress={() => navigation.navigate('CurrencyPicker', { isChange: true })} />
+          <Row title="Month starts on" value={monthStart === 1 ? '1st (calendar)' : `${ordinal(monthStart)} (payday)`} onPress={() => setPickingDay(true)} />
           <Row title="Lists" onPress={() => navigation.navigate('ManageLists')} />
           <Row title="Categories" onPress={() => navigation.navigate('ManageCategories')} />
           <Row title="Share Kharcha" onPress={() => setShareOpen(true)} last />
@@ -58,6 +61,33 @@ export default function SettingsScreen() {
       </ScrollView>
       {ui}
       <ShareSheet visible={shareOpen} onClose={() => setShareOpen(false)} />
+      <Modal visible={pickingDay} transparent animationType="slide" onRequestClose={() => setPickingDay(false)}>
+        <Pressable style={styles.backdrop} onPress={() => setPickingDay(false)} />
+        <View style={[styles.sheet, { paddingBottom: 20 + insets.bottom }]}>
+          <Text style={[type.title, { fontSize: 22 }]}>Month starts on</Text>
+          <Text style={[type.bodySoft, { paddingTop: 4, paddingBottom: 14 }]}>
+            Pick the day you get paid. Home, lists, budgets and reports will run from that day to the day before it next month.
+          </Text>
+          <View style={styles.days}>
+            {Array.from({ length: 28 }, (_, i) => i + 1).map((d) => (
+              <Pressable
+                key={d}
+                onPress={async () => {
+                  await setMonthStart(d);
+                  emit(EVENTS.ENTRIES_CHANGED);
+                  setPickingDay(false);
+                }}
+                style={[styles.day, d === monthStart && styles.dayOn]}
+                accessibilityRole="button"
+                accessibilityState={{ selected: d === monthStart }}
+                accessibilityLabel={`Day ${d}`}
+              >
+                <Text style={[styles.dayText, d === monthStart && { color: colors.white }]}>{d}</Text>
+              </Pressable>
+            ))}
+          </View>
+        </View>
+      </Modal>
     </View>
   );
 }
@@ -85,7 +115,15 @@ function Row({ title, value, onPress, last, warn }) {
   );
 }
 
+const ordinal = (n) => `${n}${[, 'st', 'nd', 'rd'][(n % 100 >> 3) ^ 1 && n % 10] || 'th'}`;
+
 const styles = StyleSheet.create({
+  backdrop: { flex: 1, backgroundColor: 'rgba(0,0,0,0.35)' },
+  sheet: { backgroundColor: colors.bg, borderTopLeftRadius: 20, borderTopRightRadius: 20, padding: 20 },
+  days: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  day: { width: 44, height: 44, borderRadius: 22, backgroundColor: colors.soft, alignItems: 'center', justifyContent: 'center' },
+  dayOn: { backgroundColor: colors.ink },
+  dayText: { fontFamily: fonts.mono, fontSize: 15, color: colors.ink },
   screen: { flex: 1, backgroundColor: colors.bg },
   title: { paddingHorizontal: 20, paddingTop: 4, paddingBottom: 20 },
   group: { paddingHorizontal: 20, paddingBottom: 20 },

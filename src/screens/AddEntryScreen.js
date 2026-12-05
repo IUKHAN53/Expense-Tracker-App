@@ -162,6 +162,16 @@ export default function AddEntryScreen({ route, navigation }) {
   return (
     <KeyboardAvoidingView style={styles.screen} behavior="padding">
       <ScrollView contentContainerStyle={{ paddingBottom: 24 }} keyboardShouldPersistTaps="handled">
+        {!editing ? (
+          <View style={styles.switchRow}>
+            <View style={styles.switchOn} accessibilityRole="tab" accessibilityState={{ selected: true }}>
+              <Text style={[styles.switchText, { color: colors.white }]}>Expense</Text>
+            </View>
+            <Pressable onPress={() => navigation.replace('IncomeEntry', {})} style={styles.switchOff} accessibilityRole="tab">
+              <Text style={styles.switchText}>Income</Text>
+            </Pressable>
+          </View>
+        ) : null}
         <Pressable style={styles.amountWrap} onPress={() => amountRef.current?.focus()}>
           <View style={styles.amountRow}>
             <Text style={styles.symbol}>{ccy.symbol}</Text>
@@ -369,7 +379,7 @@ export default function AddEntryScreen({ route, navigation }) {
 
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: colors.bg },
-  amountWrap: { alignItems: 'center', gap: 10, paddingTop: 36, paddingBottom: 32 },
+  amountWrap: { alignItems: 'center', gap: 10, paddingTop: 28, paddingBottom: 32 },
   amountRow: { flexDirection: 'row', alignItems: 'baseline', gap: 6, paddingHorizontal: 20 },
   symbol: { fontFamily: fonts.sansMedium, fontSize: 24, color: colors.inkSoft },
   amountInput: {
@@ -382,6 +392,10 @@ const styles = StyleSheet.create({
   },
   chipLabel: { fontFamily: fonts.sansMedium, fontSize: 14, color: colors.ink },
   group: { paddingHorizontal: 20, paddingBottom: 24, gap: 12 },
+  switchRow: { flexDirection: 'row', gap: 4, marginHorizontal: 20, marginTop: 12, padding: 4, borderRadius: 14, backgroundColor: colors.soft },
+  switchOff: { flex: 1, height: 38, borderRadius: 10, alignItems: 'center', justifyContent: 'center' },
+  switchOn: { flex: 1, height: 38, borderRadius: 10, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.ink },
+  switchText: { fontFamily: fonts.sansMedium, fontSize: 14, color: colors.ink },
   splitBox: { borderWidth: 1.5, borderColor: colors.rule, borderRadius: 16, padding: 12, gap: 10 },
   splitModes: { flexDirection: 'row', gap: 4, padding: 4, borderRadius: 12, backgroundColor: colors.soft },
   splitMode: { flex: 1, height: 36, borderRadius: 9, alignItems: 'center', justifyContent: 'center' },

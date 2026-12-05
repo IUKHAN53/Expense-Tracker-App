@@ -1,3 +1,4 @@
+import { getMonthStartDay, monthBounds, monthKey } from './db/month';
 // Kharcha 2.0 — "signage": black type on white, one chrome-yellow action.
 // Source of truth: the Paper file "Kharcha 2.0 — Redesign" (its design tokens).
 
@@ -75,9 +76,9 @@ export function formatDate(iso, withTime = false) {
   return `${base}, ${hh}:${mm} ${ap}`;
 }
 
+/** Key of the current month cycle (respects the month start day). */
 export function currentMonthKey() {
-  const d = new Date();
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+  return monthKey(new Date());
 }
 
 export function shiftMonth(key, delta) {
@@ -86,16 +87,25 @@ export function shiftMonth(key, delta) {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
 }
 
+/** "November 2026", or "25 Nov – 24 Dec" when months start on another day. */
 export function monthLabel(key) {
   if (!key) return '';
   const [y, m] = key.split('-').map(Number);
-  return `${MONTHS_LONG[m - 1]} ${y}`;
+  if (getMonthStartDay() === 1) return `${MONTHS_LONG[m - 1]} ${y}`;
+  const [from, to] = monthBounds(key);
+  const last = new Date(to - 86400000);
+  return `${from.getDate()} ${MONTHS_SHORT[from.getMonth()]} – ${last.getDate()} ${MONTHS_SHORT[last.getMonth()]}`;
+}
+
+/** Short form for headings: "November", or the cycle range. */
+export function monthName(key) {
+  return getMonthStartDay() === 1 ? monthLabel(key).split(' ')[0] : monthLabel(key);
 }
 
 export function monthLabelShort(key) {
   if (!key) return '';
   const [y, m] = key.split('-').map(Number);
-  return `${MONTHS_SHORT[m - 1]} ${y}`;
+  return getMonthStartDay() === 1 ? `${MONTHS_SHORT[m - 1]} ${y}` : monthLabel(key);
 }
 
 function hashHue(str) {

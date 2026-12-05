@@ -7,7 +7,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { migrate } from '../src/db/schema.js';
 import { createRepo } from '../src/db/repo.js';
 import { buildFuel, previewFill } from '../src/db/fuel.js';
-import { monthRange, toIso } from '../src/db/month.js';
+import { dayKey, monthBounds, monthKey, monthRange, setMonthStartDay, toIso } from '../src/db/month.js';
 import {
   decryptBackup, encryptBackup, fromBase64, readBackupFile, toBase64, utf8Decode, utf8Encode,
 } from '../src/backup/format.js';
@@ -339,6 +339,76 @@ assert.match(computeSplit(1000, 'equal', [0]).error, /at least two/);
   const odd = await db.entries.create({ spending_list_ids: [a, b, c], item_name: 'Cake', amount: 100 });
   assert.equal(odd.data.reduce((s, e) => s + e.amount, 0), 100);
   for (const e of [...r.data, ...odd.data]) await db.entries.remove(e.id);
+}
+
+// ---- Month start day (pay cycles) ----
+{
+  setMonthStartDay(1);
+  assert.equal(monthKey(new Date(2026, 10, 30)), '2026-11');
+  assert.deepEqual(monthBounds('2026-11').map(dayKey), ['2026-11-01', '2026-12-01']);
+  setMonthStartDay(25);
+  assert.equal(monthKey(new Date(2026, 10, 24, 23, 59)), '2026-10', 'day before payday is the previous cycle');
+  assert.equal(monthKey(new Date(2026, 10, 25, 0, 0)), '2026-11', 'midnight on payday starts the new cycle');
+  assert.equal(monthKey(new Date(2027, 0, 10)), '2026-12', 'cycle crosses the year end');
+  assert.deepEqual(monthBounds('2026-12').map(dayKey), ['2026-12-25', '2027-01-25']);
+  assert.deepEqual(monthBounds('2027-01').map(dayKey), ['2027-01-25', '2027-02-25']);
+  assert.equal(new Date(monthRange('2026-11')[0]).getDate(), 25);
+  // Entries land in the right cycle and the report buckets by cycle.
+  const L = (await db.lists.all()).data;
+  const made = await db.entries.createMany([
+    { spending_list_id: L[0].id, item_name: 'Before payday', amount: 100, purchased_at: new Date(2026, 10, 24, 20) },
+    { spending_list_id: L[0].id, item_name: 'On payday', amount: 200, purchased_at: new Date(2026, 10, 25, 9) },
+  ]);
+  const nov = await db.entries.list({ month: '2026-11', search: 'payday' });
+  assert.deepEqual(nov.data.map((e) => e.item_name), ['On payday']);
+  const sum = await db.summary({ month: '2026-11' });
+  assert.equal(sum.from, '2026-11-25'); assert.equal(sum.to, '2026-12-24');
+  const rows = await db.entries.inRange(new Date(2026, 9, 25), new Date(2026, 11, 25));
+  const rep = buildReport(rows.filter((e) => /payday/.test(e.item_name)), new Date(2026, 9, 25), new Date(2026, 11, 25));
+  assert.deepEqual(rep.byMonth.map((m) => [m.key, m.total]), [['2026-10', 100], ['2026-11', 200]]);
+  for (const e of (await db.entries.list({ search: 'payday' })).data) await db.entries.remove(e.id);
+  assert.equal(made.count, 2);
+  setMonthStartDay(99); // out of range falls back to calendar months
+  assert.equal(monthKey(new Date(2026, 10, 2)), '2026-11');
+  setMonthStartDay(1);
+}
+
+// ---- Income ----
+{
+  const L = (await db.lists.all()).data;
+  const before = (await db.summary({ month: '2026-11' })).grand_total;
+  const sal = await db.incomes.create({ amount: 120000, source: 'Salary', received_at: new Date(2026, 10, 25, 10) });
+  await db.incomes.create({ amount: 5000, source: ' Freelance ', spending_list_id: L[0].id, received_at: new Date(2026, 10, 28) });
+  await assert.rejects(db.incomes.create({ amount: 0, source: 'Salary' }), /amount/);
+  await assert.rejects(db.incomes.create({ amount: 10, source: '  ' }), /came from/);
+  const nov = await db.incomes.list({ month: '2026-11' });
+  assert.equal(nov.total, 125000);
+  assert.equal(nov.data.find((i) => i.source === 'Freelance').spending_list.name, L[0].name); // trimmed, list joined
+  const s = await db.summary({ month: '2026-11' });
+  assert.equal(s.income_total, 125000);
+  assert.equal(s.grand_total, before, 'income never counts as spending');
+  const up = await db.incomes.update(sal.data.id, { amount: 121000 });
+  assert.equal(up.data.amount, 121000);
+  const gone = await db.incomes.remove(sal.data.id);
+  assert.equal((await db.incomes.list({ month: '2026-11' })).total, 5000);
+  await db.incomes.restore(gone.row);
+  assert.equal((await db.incomes.list({ month: '2026-11' })).total, 126000);
+
+  // Backups carry income and the month start day; old (v1) backups still restore.
+  await db.settings.set('month_start_day', '25');
+  const snap2 = await db.exportAll();
+  assert.equal(snap2.schema, 2); assert.equal(snap2.month_start_day, 25); assert.equal(snap2.incomes.length, 2);
+  const csv2 = snapshotToCsv(snap2);
+  assert.ok(csv2.split('\r\n')[0].endsWith(',type'));
+  assert.equal(csv2.split('\r\n').filter((r) => r.endsWith(',income')).length, 2);
+  const db3 = db2; // restore into the second test database
+  const res = await db3.replaceAll(snap2);
+  assert.equal(res.incomes, 2);
+  const v1 = { ...snap2, schema: 1 }; delete v1.incomes; delete v1.month_start_day;
+  assert.equal((await db3.replaceAll(v1)).incomes, 0);
+  await assert.rejects(db3.replaceAll({ ...snap2, incomes: [{ amount: -5, source: 'x', received_at: '2026-11-01' }] }), /amount/);
+  await db3.replaceAll(snap2); // leave the shared db as it was
+  await db.settings.set('month_start_day', '1');
 }
 
 console.log('db self-check: all assertions passed');

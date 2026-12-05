@@ -72,7 +72,24 @@ const MIGRATIONS = [
   CREATE INDEX entries_category ON entries(category_id);
   CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT);
   `,
+  // 2 — income (salary, freelance…), kept apart from entries so spend totals never include it
+  `
+  CREATE TABLE incomes (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    amount REAL NOT NULL CHECK (amount > 0),
+    source TEXT NOT NULL,
+    spending_list_id INTEGER REFERENCES spending_lists(id) ON DELETE SET NULL,
+    received_at TEXT NOT NULL,
+    notes TEXT,
+    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+    updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+  );
+  CREATE INDEX incomes_received_at ON incomes(received_at);
+  `,
 ];
+
+/** Suggested income sources (free text is allowed too). */
+export const INCOME_SOURCES = ['Salary', 'Freelance', 'Business', 'Rent', 'Gift', 'Other'];
 
 /** Bring the database up to the latest schema; seeds defaults on first run. */
 export async function migrate(db) {

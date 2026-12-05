@@ -1,6 +1,6 @@
 // Report maths for the Reports screen. Pure functions over presented entries
 // (repo.entries.inRange), so they can be checked without a database.
-import { monthKey } from './month.js';
+import { dayKey, monthKey } from './month.js';
 
 const r2 = (n) => Math.round(n * 100) / 100;
 export const UNCATEGORISED = 0; // filter id for entries with no category
@@ -40,8 +40,12 @@ export function buildReport(entries, from, to, asOf = to) {
 
   // Every month in the range, including empty ones, oldest first.
   const months = [];
-  for (let d = new Date(from.getFullYear(), from.getMonth(), 1); d < to; d.setMonth(d.getMonth() + 1)) {
-    months.push(monthKey(d));
+  // Step one cycle at a time from a date inside the first one (works for any month start day).
+  for (let i = 0; ; i += 1) {
+    const d = new Date(from.getFullYear(), from.getMonth() + i, from.getDate());
+    if (d >= to) break;
+    const k = monthKey(d);
+    if (months.at(-1) !== k) months.push(k);
   }
   const perMonth = new Map(months.map((k) => [k, 0]));
   for (const e of entries) {
@@ -51,7 +55,6 @@ export function buildReport(entries, from, to, asOf = to) {
   const byMonth = months.map((k) => ({ key: k, total: r2(perMonth.get(k)) }));
 
   // Every day in the range (local days); days after asOf are flagged so charts can grey them.
-  const dayKey = (d) => `${monthKey(d)}-${String(d.getDate()).padStart(2, '0')}`;
   const perDay = new Map();
   for (const e of entries) {
     const k = dayKey(new Date(e.purchased_at));

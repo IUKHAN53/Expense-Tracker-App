@@ -6,13 +6,13 @@ import { useFocusEffect } from '@react-navigation/native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { getDb } from '../db';
 import { applyFilters, buildReport, change, cumulative, UNCATEGORISED } from '../db/report';
-import { monthKey } from '../db/month';
+import { monthBounds, monthKey } from '../db/month';
 import { Columns, Donut, Legend, PaceLine, slices } from '../components/charts';
 import { shareEntriesCsv } from '../backup';
 import { errorMessage } from '../support/errors';
 import { grouped } from '../support/currency';
 import { on, EVENTS } from '../support/events';
-import { colors, fonts, formatDate, monthLabel, monthLabelShort, type } from '../theme';
+import { colors, currentMonthKey, fonts, formatDate, monthLabel, monthLabelShort, shiftMonth, type } from '../theme';
 import { useCurrency } from '../hooks/useMoney';
 import { ActionBar, Caps, EntryRow, openEntry, PrimaryAction } from '../components/kit';
 import { EmptyState, Loading } from '../components/ui';
@@ -56,8 +56,9 @@ function rangeFor(period, custom) {
 function baseRange(period, custom) {
   const now = new Date();
   const y = now.getFullYear();
-  const m = now.getMonth();
-  const months = (a, b) => [new Date(y, m + a, 1), new Date(y, m + b, 1)];
+  // Month cycles honour the month start day (payday), via monthBounds.
+  const cur = currentMonthKey();
+  const months = (a, b) => [monthBounds(shiftMonth(cur, a))[0], monthBounds(shiftMonth(cur, b))[0]];
   switch (period) {
     case 'last': return { cur: months(-1, 0), prev: months(-2, -1) };
     case 'q': return { cur: months(-2, 1), prev: months(-5, -2) };
@@ -72,7 +73,7 @@ function baseRange(period, custom) {
 }
 
 function periodTitle(period, [from, to]) {
-  if (period === 'month' || period === 'last') return monthLabel(`${from.getFullYear()}-${String(from.getMonth() + 1).padStart(2, '0')}`);
+  if (period === 'month' || period === 'last') return monthLabel(monthKey(from));
   if (period === 'year') return String(from.getFullYear());
   return `${formatDate(from.toISOString())} – ${formatDate(new Date(to - DAY).toISOString())}`;
 }
@@ -100,6 +101,7 @@ export default function ReportsScreen({ route, navigation }) {
   const [categories, setCategories] = useState([]);
   const [rows, setRows] = useState(null);
   const [prevRows, setPrevRows] = useState([]);
+  const [incomeRows, setIncomeRows] = useState([]);
   const [error, setError] = useState('');
 
   const range = useMemo(() => rangeFor(period, custom), [period, custom]);
@@ -108,10 +110,12 @@ export default function ReportsScreen({ route, navigation }) {
     try {
       setError('');
       const db = await getDb();
-      const [l, c, cur, prev] = await Promise.all([
+      const [l, c, cur, prev, inc] = await Promise.all([
         db.lists.all(), db.categories.all(),
         db.entries.inRange(...range.cur), db.entries.inRange(...range.prev),
+        db.incomes.list({ from: range.cur[0], to: range.cur[1] }),
       ]);
+      setIncomeRows(inc.data);
       setLists(l.data);
       setCategories(c.data);
       setRows(cur);
@@ -131,6 +135,9 @@ export default function ReportsScreen({ route, navigation }) {
   const prevReport = useMemo(() => buildReport(applyFilters(prevRows, filters), ...range.prev), [prevRows, range, listIds, categoryIds, search]); // eslint-disable-line react-hooks/exhaustive-deps
   const prevTotal = prevReport.total;
   const delta = change(report.total, prevTotal);
+  const incomeTotal = incomeRows
+    .filter((i) => !listIds.length || listIds.includes(i.spending_list_id))
+    .reduce((s, i) => s + i.amount, 0);
 
   const toggle = (setter) => (id) => setter((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
   const toggleList = toggle(setListIds);
@@ -228,6 +235,15 @@ export default function ReportsScreen({ route, navigation }) {
           {delta != null ? (
             <Text style={[styles.delta, { color: delta > 0 ? colors.bad : colors.good }]}>
               {delta > 0 ? '↑' : '↓'} {Math.abs(Math.round(delta * 100))}% vs {range.toDate ? 'the same days last period' : 'the previous period'} ({ccy.symbol} {grouped(prevTotal)})
+            </Text>
+          ) : null}
+          {/* Income has no category or text, so it only follows the list filter. */}
+          {incomeTotal > 0 && !categoryIds.length && !search.trim() ? (
+            <Text style={styles.delta}>
+              Income {ccy.symbol} {grouped(incomeTotal)} ·{' '}
+              <Text style={{ color: incomeTotal >= report.total ? colors.good : colors.bad }}>
+                {incomeTotal >= report.total ? 'saved' : 'overspent'} {ccy.symbol} {grouped(Math.abs(incomeTotal - report.total))}
+              </Text>
             </Text>
           ) : null}
           <View style={styles.stats}>

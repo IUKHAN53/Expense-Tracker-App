@@ -1,5 +1,6 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
 import { getDb } from '../db';
+import { setMonthStartDay } from '../db/month';
 
 const AppContext = createContext(null);
 
@@ -11,12 +12,17 @@ export function AppProvider({ children }) {
   const [ready, setReady] = useState(false);
   const [dbError, setDbError] = useState(null);
   const [currency, setCurrencyState] = useState(null);
+  const [monthStart, setMonthStartState] = useState(1);
 
   const boot = useCallback(async () => {
     setDbError(null);
     try {
       const db = await getDb();
       setCurrencyState(await db.settings.get('currency'));
+      // Month cycles start on this day everywhere (payday); 1 = calendar months.
+      const day = Number(await db.settings.get('month_start_day')) || 1;
+      setMonthStartDay(day);
+      setMonthStartState(day);
     } catch (e) {
       setDbError(e);
     } finally {
@@ -34,8 +40,15 @@ export function AppProvider({ children }) {
     setCurrencyState(code);
   };
 
+  const setMonthStart = async (day) => {
+    const db = await getDb();
+    await db.settings.set('month_start_day', String(day));
+    setMonthStartDay(day);
+    setMonthStartState(day);
+  };
+
   return (
-    <AppContext.Provider value={{ ready, dbError, retry: boot, currency, setCurrency }}>
+    <AppContext.Provider value={{ ready, dbError, retry: boot, currency, setCurrency, monthStart, setMonthStart }}>
       {children}
     </AppContext.Provider>
   );

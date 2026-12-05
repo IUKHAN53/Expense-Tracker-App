@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { AppState, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { useApp } from '../context/AppContext';
 import { Ionicons } from '@expo/vector-icons';
 import { useFocusEffect } from '@react-navigation/native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -7,7 +8,8 @@ import { getDb } from '../db';
 import { errorMessage } from '../support/errors';
 import { grouped } from '../support/currency';
 import { on, EVENTS } from '../support/events';
-import { colors, currentMonthKey, fonts, monthLabel, shiftMonth, type } from '../theme';
+import { colors, currentMonthKey, fonts, monthLabel, monthName, shiftMonth, type } from '../theme';
+import { getMonthStartDay } from '../db/month';
 import { useCurrency } from '../hooks/useMoney';
 import { Brand } from '../components/Logo';
 import { ActionBar, Caps, EntryRow, IconButton, openEntry, PrimaryAction, SquareAction } from '../components/kit';
@@ -27,6 +29,14 @@ export default function HomeScreen({ navigation }) {
   const [shareOpen, setShareOpen] = useState(false);
   const [month, setMonth] = useState(currentMonthKey);
   const isCurrent = month === currentMonthKey();
+  const { monthStart } = useApp();
+
+  // Back to the current cycle when the month start day changes or the app comes back to the front.
+  useEffect(() => { setMonth(currentMonthKey()); }, [monthStart]);
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', (s) => { if (s === 'active') setMonth(currentMonthKey()); });
+    return () => sub.remove();
+  }, []);
 
   const load = useCallback(async () => {
     try {
@@ -99,7 +109,7 @@ export default function HomeScreen({ navigation }) {
                 <Pressable onPress={() => setMonth((m) => shiftMonth(m, -1))} hitSlop={10} accessibilityLabel="Previous month" style={styles.monthBtn}>
                   <Ionicons name="chevron-back" size={16} color={colors.ink} />
                 </Pressable>
-                <Caps>{isCurrent ? `Spent in ${monthLabel(data.month).split(' ')[0]}` : `Spent in ${monthLabel(data.month)}`}</Caps>
+                <Caps>{isCurrent ? `Spent in ${monthName(data.month)}` : `Spent in ${monthLabel(data.month)}`}</Caps>
                 {!isCurrent ? (
                   <>
                     <Pressable onPress={() => setMonth((m) => shiftMonth(m, 1))} hitSlop={10} accessibilityLabel="Next month" style={styles.monthBtn}>
@@ -120,9 +130,30 @@ export default function HomeScreen({ navigation }) {
                   <Text style={{ color: diff <= 0 ? colors.good : colors.bad, fontFamily: fonts.sansMedium }}>
                     {diff <= 0 ? '↓' : '↑'} {ccy.symbol} {grouped(Math.abs(diff))}
                   </Text>
-                  {diff <= 0 ? ' less' : ' more'} than {monthLabel(data.prevMonth).split(' ')[0]}
+                  {diff <= 0 ? ' less' : ' more'} than {getMonthStartDay() === 1 ? monthName(data.prevMonth) : 'last month'}
                 </Text>
               ) : null}
+              {data.summary.income_total > 0 ? (
+                <Pressable
+                  onPress={() => navigation.navigate('Incomes', { month })}
+                  style={({ pressed }) => [styles.incomeRow, pressed && { opacity: 0.7 }]}
+                  accessibilityRole="button"
+                >
+                  <Text style={styles.incomeText}>
+                    Income {ccy.symbol} {grouped(data.summary.income_total)}
+                    <Text style={{ color: colors.inkSoft }}> · </Text>
+                    <Text style={{ color: data.summary.income_total >= total ? colors.good : colors.bad }}>
+                      {data.summary.income_total >= total ? 'Left' : 'Over'} {ccy.symbol} {grouped(Math.abs(data.summary.income_total - total))}
+                    </Text>
+                  </Text>
+                  <Ionicons name="chevron-forward" size={14} color={colors.ink} />
+                </Pressable>
+              ) : (
+                <Pressable onPress={() => navigation.navigate('IncomeEntry', {})} style={styles.reportLink} accessibilityRole="button">
+                  <Ionicons name="add-circle-outline" size={16} color={colors.good} />
+                  <Text style={[styles.link, { color: colors.good }]}>Add income</Text>
+                </Pressable>
+              )}
               <Pressable
                 onPress={() => navigation.navigate('Reports')}
                 style={({ pressed }) => [styles.reportLink, pressed && { opacity: 0.6 }]}
@@ -220,6 +251,8 @@ const styles = StyleSheet.create({
   monthBtn: { width: 28, height: 28, borderRadius: 14, backgroundColor: colors.soft, alignItems: 'center', justifyContent: 'center' },
   nudge: { flexDirection: 'row', gap: 12, marginHorizontal: 20, marginBottom: 24, padding: 16, borderRadius: 16, backgroundColor: colors.primary },
   nudgeTitle: { fontFamily: fonts.sansSemibold, fontSize: 16, color: colors.ink },
+  incomeRow: { flexDirection: 'row', alignItems: 'center', gap: 6, alignSelf: 'flex-start', marginTop: 8, paddingHorizontal: 12, paddingVertical: 8, borderRadius: 999, backgroundColor: colors.soft },
+  incomeText: { fontFamily: fonts.sansMedium, fontSize: 14, color: colors.ink },
   reportLink: { flexDirection: 'row', alignItems: 'center', gap: 6, alignSelf: 'flex-start', paddingTop: 10, paddingVertical: 6 },
   section: { paddingBottom: 28 },
   sectionHead: {

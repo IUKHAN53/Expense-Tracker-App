@@ -2,9 +2,9 @@
 // Import files are untrusted: validateSnapshot() checks every field and
 // returns a clean copy, or throws before anything touches the database.
 
-export const SNAPSHOT_SCHEMA = 1;
+export const SNAPSHOT_SCHEMA = 2; // 2 added incomes + month_start_day; 1 still restores
 
-const LIMITS = { lists: 200, categories: 500, entries: 200000 };
+const LIMITS = { lists: 200, categories: 500, entries: 200000, incomes: 50000 };
 const LIST_TYPES = ['person', 'household', 'vehicle'];
 const SOURCES = ['manual', 'scan', 'import'];
 
@@ -52,7 +52,7 @@ function arr(v, where, limit) {
 /** @returns a normalised snapshot safe to insert. */
 export function validateSnapshot(s) {
   if (!isObj(s) || s.app !== 'kharcha') throw new BadBackup('not a Kharcha snapshot');
-  if (s.schema !== SNAPSHOT_SCHEMA) throw new BadBackup(`unsupported version ${s.schema}`);
+  if (s.schema !== 1 && s.schema !== SNAPSHOT_SCHEMA) throw new BadBackup(`unsupported version ${s.schema}`);
 
   const listIds = new Set();
   const lists = arr(s.lists, 'lists', LIMITS.lists).map((l, i) => {
@@ -118,6 +118,24 @@ export function validateSnapshot(s) {
     };
   });
 
+  const incomes = arr(s.incomes ?? [], 'incomes', LIMITS.incomes).map((r, i) => {
+    const w = `income #${i + 1}`;
+    if (!isObj(r)) throw new BadBackup(w);
+    const listId = num(r.spending_list_id, `${w} list`, { optional: true, int: true });
+    const amount = Math.round(num(r.amount, `${w} amount`, { min: 0 }) * 100) / 100;
+    if (!(amount > 0)) throw new BadBackup(`${w} amount`);
+    return {
+      amount,
+      source: str(r.source, `${w} source`, { max: 100 }),
+      // A list deleted before export just leaves the income household-wide.
+      spending_list_id: listId != null && listIds.has(listId) ? listId : null,
+      received_at: date(r.received_at, `${w} date`),
+      notes: str(r.notes, `${w} notes`, { max: 2000, optional: true }),
+    };
+  });
+
   const currency = typeof s.currency === 'string' && /^[A-Z]{3}$/.test(s.currency) ? s.currency : null;
-  return { currency, lists, categories, entries };
+  const day = Number(s.month_start_day);
+  const month_start_day = Number.isInteger(day) && day >= 1 && day <= 28 ? day : null;
+  return { currency, month_start_day, lists, categories, entries, incomes };
 }
