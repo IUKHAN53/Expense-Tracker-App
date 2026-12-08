@@ -15,6 +15,7 @@ import { snapshotToCsv } from '../src/backup/csv.js';
 import { evaluate, isExpr } from '../src/support/calc.js';
 import { computeSplit, splitByWeights } from '../src/db/split.js';
 import { applyFilters, buildReport, change, cumulative, UNCATEGORISED } from '../src/db/report.js';
+import { buildHaSummary, checkHaAddress, parseAddLink } from '../src/integrations/haSummary.js';
 
 // Minimal expo-sqlite-shaped adapter.
 function adapter() {
@@ -409,6 +410,78 @@ assert.match(computeSplit(1000, 'equal', [0]).error, /at least two/);
   await assert.rejects(db3.replaceAll({ ...snap2, incomes: [{ amount: -5, source: 'x', received_at: '2026-11-01' }] }), /amount/);
   await db3.replaceAll(snap2); // leave the shared db as it was
   await db.settings.set('month_start_day', '1');
+}
+
+// Home Assistant summary: fixed entries on a 25th-of-the-month cycle.
+{
+  const sqlH = adapter();
+  await migrate(sqlH);
+  const h = createRepo(sqlH, { uuid: randomUUID });
+  await h.settings.set('currency', 'PKR');
+  setMonthStartDay(25);
+  const { data: [hHome, hCar] } = await h.lists.all();
+  await h.lists.update(hHome.id, { monthly_budget: 60000 });
+  const irfan = (await h.lists.create({ name: 'Irfan', type: 'person' })).data;
+  const groc = (await h.categories.all()).data.find((c) => c.name === 'Groceries');
+  const at = (y, m, d, hh, mm = 0) => new Date(y, m - 1, d, hh, mm).toISOString();
+  await h.entries.create({ spending_list_id: hHome.id, item_name: 'Rent eve', amount: 1000, purchased_at: at(2026, 11, 24, 23) });
+  await h.entries.create({ spending_list_id: hHome.id, item_name: 'Payday', amount: 2000, purchased_at: at(2026, 11, 25, 0, 30), notes: 'secret note' });
+  await h.entries.create({ spending_list_id: hHome.id, category_id: groc.id, item_name: 'Milk', amount: 500, purchased_at: at(2026, 12, 8, 9) });
+  await h.entries.create({ spending_list_id: irfan.id, item_name: 'Snacks', amount: 300, purchased_at: at(2026, 12, 8, 8) });
+  await h.incomes.create({ amount: 50000, source: 'Salary', received_at: at(2026, 11, 30, 10) });
+  const now = new Date(2026, 11, 8, 10);
+
+  const s = await buildHaSummary(h, { now });
+  assert.equal(s.app, 'kharcha'); assert.equal(s.schema, 1); assert.equal(s.currency, 'PKR');
+  assert.deepEqual(s.month, {
+    key: '2026-11', from: new Date(2026, 10, 25).toISOString(),
+    to: new Date(new Date(2026, 11, 25).getTime() - 1).toISOString(), start_day: 25,
+  });
+  assert.deepEqual(s.totals, { month: 2800, today: 800, last_month: 1000, income_month: 50000, entries_month: 3 });
+  assert.deepEqual(s.lists.map((l) => [l.name, l.budget, l.month, l.today]), [
+    ['Home', 60000, 2500, 500], ['Irfan', null, 300, 300], ['Car', null, 0, 0], // app's sort order
+  ]);
+  assert.equal(s.lists.find((l) => l.id === hCar.id).type, 'vehicle');
+  assert.ok(s.categories.some((c) => c.name === 'Groceries' && c.month === 500));
+  assert.equal(s.fuel, null);
+  assert.equal('last_entry' in s, false);
+  const json = JSON.stringify(s);
+  assert.ok(!json.includes('secret note') && !json.includes('Salary') && json.length < 16384);
+
+  const withLast = await buildHaSummary(h, { now, includeLastEntry: true });
+  assert.deepEqual(withLast.last_entry, { item: 'Snacks', amount: 300, list: 'Irfan', at: at(2026, 12, 8, 8) });
+
+  await h.lists.update(irfan.id, { is_active: 0 });
+  assert.equal((await buildHaSummary(h, { now })).lists.length, 2); // inactive lists left out
+  setMonthStartDay(1);
+  assert.equal((await buildHaSummary(h, { now })).totals.month, 800); // calendar December only
+}
+
+// kharcha://add link parsing and HA address rules.
+{
+  const now = new Date(2026, 11, 8, 12);
+  const full = parseAddLink('item=Milk&amount=250&list=Home&category=Groceries&date=2026-12-08&notes=from%20shopping%20list&source=ha', now);
+  assert.deepEqual({ ...full, date: !!full.date }, {
+    item: 'Milk', amount: 250, list: 'Home', category: 'Groceries', date: true, notes: 'from shopping list',
+  });
+  assert.equal(new Date(full.date).getDate(), 8);
+  assert.deepEqual(parseAddLink('item=Bread+roll', now), { item: 'Bread roll', amount: null, list: null, category: null, date: null, notes: null });
+  const junk = parseAddLink(`amount=-5&date=2026-02-30&item=${'x'.repeat(500)}&list=%E0%A4&category=%00%01&evil=1`, now);
+  assert.deepEqual({ ...junk, item: junk.item.length }, { item: 80, amount: null, list: null, category: null, date: null, notes: null });
+  assert.equal(parseAddLink('amount=Infinity', now).amount, null);
+  assert.equal(parseAddLink('amount=abc', now).amount, null);
+  assert.equal(parseAddLink('amount=12.345', now).amount, 12.35);
+  assert.equal(parseAddLink('date=2099-01-01', now).date, null);
+  assert.deepEqual(parseAddLink('', now).item, null);
+
+  assert.equal(checkHaAddress(' http://192.168.1.10:8123/ '), 'http://192.168.1.10:8123');
+  assert.equal(checkHaAddress('http://homeassistant.local:8123'), 'http://homeassistant.local:8123');
+  assert.equal(checkHaAddress('http://100.101.1.2:8123'), 'http://100.101.1.2:8123');
+  assert.equal(checkHaAddress('https://ha.example.com'), 'https://ha.example.com');
+  assert.throws(() => checkHaAddress('http://ha.example.com'), /https/);
+  assert.throws(() => checkHaAddress('http://8.8.8.8:8123'), /https/);
+  assert.throws(() => checkHaAddress('ftp://192.168.1.10'), /address/);
+  assert.throws(() => checkHaAddress('http://192.168.1.10:8123/api/webhook/x'), /address/);
 }
 
 console.log('db self-check: all assertions passed');

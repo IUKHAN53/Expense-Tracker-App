@@ -18,6 +18,7 @@ import ReportsScreen from '../screens/ReportsScreen';
 import IncomeEntryScreen from '../screens/IncomeEntryScreen';
 import IncomesScreen from '../screens/IncomesScreen';
 import PaywallScreen from '../screens/PaywallScreen';
+import HomeAssistantScreen from '../screens/HomeAssistantScreen';
 
 const Stack = createNativeStackNavigator();
 
@@ -69,6 +70,7 @@ export default function RootNavigator() {
             name="AddEntry"
             component={AddEntryScreen}
             options={{ title: 'New expense', presentation: 'modal' }}
+            getId={({ params }) => params?.prefill?.id} // each deep link opens a fresh form
           />
           <Stack.Screen name="Fuel" component={FuelScreen} options={{ title: 'Car · Fuel' }} />
           <Stack.Screen
@@ -84,6 +86,7 @@ export default function RootNavigator() {
           <Stack.Screen name="Settings" component={SettingsScreen} options={{ title: '' }} />
           <Stack.Screen name="ManageLists" component={ManageListsScreen} options={{ title: 'Lists' }} />
           <Stack.Screen name="ManageCategories" component={ManageCategoriesScreen} options={{ title: 'Categories' }} />
+          <Stack.Screen name="HomeAssistant" component={HomeAssistantScreen} options={{ title: 'Home Assistant' }} />
           <Stack.Screen name="CurrencyPicker" component={CurrencyPickerScreen} options={{ title: 'Currency' }} />
         </>
       )}

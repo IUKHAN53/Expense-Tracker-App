@@ -6,6 +6,8 @@
 // fill. A missing flag (old/imported data) counts as full, so histories made
 // only of full fills give the same numbers as the simple fill-to-fill method.
 
+import { monthBounds, monthKey } from './month.js';
+
 const r2 = (n) => Math.round(n * 100) / 100;
 const isFull = (e) => e.is_full_tank !== false && e.is_full_tank !== 0;
 
@@ -113,7 +115,7 @@ function stats(rows, records, now) {
   const kmpls = records.map((r) => r.km_per_liter).filter((v) => v > 0);
   const avg = (a) => (a.length ? r2(a.reduce((s, v) => s + v, 0) / a.length) : null);
 
-  const monthStart = new Date(now.getFullYear(), now.getMonth(), 1).toISOString();
+  const monthStart = monthBounds(monthKey(now))[0].toISOString(); // follows the month start day
   const month = rows.filter((e) => e.purchased_at >= monthStart);
   const odos = month.map((e) => e.odometer).filter((v) => v != null);
   const sum = (a, f) => r2(a.reduce((s, e) => s + Number(f(e) || 0), 0));

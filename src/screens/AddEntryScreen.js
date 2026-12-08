@@ -25,6 +25,7 @@ export default function AddEntryScreen({ route, navigation }) {
   const presetListId = route.params?.listId || null;
   const copyOf = route.params?.copyOf || null; // "Duplicate": a new entry prefilled from an old one
   const src = editing || copyOf;
+  const prefill = src ? null : route.params?.prefill || null; // from kharcha://add (already sanitised)
   const amountRef = useRef(null);
 
   const [lists, setLists] = useState(null);
@@ -37,9 +38,11 @@ export default function AddEntryScreen({ route, navigation }) {
     src ? [src.spending_list_id] : presetListId ? [presetListId] : [],
   );
   const [categoryId, setCategoryId] = useState(src?.category_id ?? null);
-  const [amount, setAmount] = useState(src ? String(src.amount) : '');
-  const [note, setNote] = useState(src?.item_name ?? '');
-  const [purchasedAt, setPurchasedAt] = useState(editing ? new Date(editing.purchased_at) : new Date());
+  const [amount, setAmount] = useState(src ? String(src.amount) : prefill?.amount ? String(prefill.amount) : '');
+  const [note, setNote] = useState(src?.item_name ?? prefill?.item ?? '');
+  const [purchasedAt, setPurchasedAt] = useState(
+    editing ? new Date(editing.purchased_at) : prefill?.date ? new Date(prefill.date) : new Date(),
+  );
   const [pickingDate, setPickingDate] = useState(false);
   const [amountFocused, setAmountFocused] = useState(false);
   const [recent, setRecent] = useState([]);
@@ -60,12 +63,18 @@ export default function AddEntryScreen({ route, navigation }) {
         setRecent(r);
         // One list? Pre-pick it so saving is a single tap.
         if (!src && !presetListId && l.data.length === 1) setListIds([l.data[0].id]);
+        // Deep link: match list and category by name; no match leaves the default.
+        const byName = (rows, name) => name && rows.find((x) => x.name.trim().toLowerCase() === name.toLowerCase());
+        const linkList = byName(l.data.filter((x) => x.is_active), prefill?.list);
+        if (linkList) setListIds([linkList.id]);
+        const linkCat = byName(c.data, prefill?.category);
+        if (linkCat) setCategoryId(linkCat.id);
       } catch (e) {
         setError(errorMessage(e));
         setLists([]);
       }
     })();
-  }, [src, presetListId]);
+  }, [src, presetListId, prefill]);
 
   const sum = isExpr(amount); // "250+180" works as an amount
   const value = sum ? (evaluate(amount) ?? 0) : Number(String(amount).replace(/,/g, ''));
@@ -118,6 +127,7 @@ export default function AddEntryScreen({ route, navigation }) {
       item_name: note.trim() || category?.name || 'Expense',
       amount: value,
       purchased_at: purchasedAt,
+      ...(prefill?.notes ? { notes: prefill.notes } : {}),
     };
     try {
       const db = await getDb();
@@ -326,9 +336,10 @@ export default function AddEntryScreen({ route, navigation }) {
             style={styles.note}
             maxLength={255}
           />
+          {prefill?.notes ? <Text style={[type.bodySoft, { paddingTop: 8 }]}>Note: {prefill.notes}</Text> : null}
         </View>
 
-        {error ? <Text style={styles.error}>{error}</Text> : null}
+        {error ?<Text style={styles.error}>{error}</Text> : null}
       </ScrollView>
 
       <View style={[styles.bar, { paddingBottom: 16 + insets.bottom }]}>

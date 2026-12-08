@@ -245,6 +245,12 @@ export function createRepo(db, { uuid }) {
       return rows.map(presentEntry);
     },
 
+    /** The most recently added entry, or null. */
+    async latest() {
+      const row = await db.getFirstAsync(`${ENTRY_SELECT} ORDER BY e.id DESC LIMIT 1`);
+      return row ? presentEntry(row) : null;
+    },
+
     async get(id) {
       return { data: await getEntry(id) };
     },

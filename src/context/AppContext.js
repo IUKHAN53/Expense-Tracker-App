@@ -1,6 +1,7 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
 import { getDb } from '../db';
 import { setMonthStartDay } from '../db/month';
+import { startHomeAssistantSync } from '../integrations/homeAssistant';
 
 const AppContext = createContext(null);
 
@@ -33,6 +34,9 @@ export function AppProvider({ children }) {
   useEffect(() => {
     boot();
   }, [boot]);
+
+  // Home Assistant push (does nothing unless switched on in Settings).
+  useEffect(() => (ready && !dbError ? startHomeAssistantSync() : undefined), [ready, dbError]);
 
   const setCurrency = async (code) => {
     const db = await getDb();

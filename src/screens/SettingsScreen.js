@@ -24,8 +24,10 @@ export default function SettingsScreen() {
   const [lastBackup, setLastBackup] = useState(null);
   const [shareOpen, setShareOpen] = useState(false);
 
+  const [haOn, setHaOn] = useState(false);
   const loadLastBackup = useCallback(() => {
     getDb().then((db) => db.settings.get('last_backup_at')).then(setLastBackup).catch(() => {});
+    getDb().then((db) => db.settings.get('ha_enabled', false)).then((v) => setHaOn(!!v)).catch(() => {});
   }, []);
   useFocusEffect(loadLastBackup);
   const { startBackup, startRestore, exportCsv, ui } = useBackupFlows({ onBackedUp: loadLastBackup });
@@ -50,6 +52,7 @@ export default function SettingsScreen() {
           <Row title="Month starts on" value={monthStart === 1 ? '1st (calendar)' : `${ordinal(monthStart)} (payday)`} onPress={() => setPickingDay(true)} />
           <Row title="Lists" onPress={() => navigation.navigate('ManageLists')} />
           <Row title="Categories" onPress={() => navigation.navigate('ManageCategories')} />
+          <Row title="Home Assistant" value={haOn ? 'On' : 'Off'} onPress={() => navigation.navigate('HomeAssistant')} />
           <Row title="Share Kharcha" onPress={() => setShareOpen(true)} last />
         </Group>
 

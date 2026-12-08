@@ -12,10 +12,31 @@ import RootNavigator from './src/navigation/RootNavigator';
 import { ErrorBoundary } from './src/components/ErrorBoundary';
 import { ToastProvider } from './src/components/Toast';
 import { colors } from './src/theme';
+import { parseAddLink } from './src/integrations/haSummary';
 
 const navTheme = {
   ...DefaultTheme,
   colors: { ...DefaultTheme.colors, background: colors.bg },
+};
+
+// kharcha://add?item=…&amount=… opens a prefilled "New expense" over Home. Nothing is saved
+// until the user taps Save. Only the sanitised `prefill` param reaches the screen, so a link can
+// never pass `entry`/`copyOf` (edit) params.
+let linkSeq = 0;
+const linking = {
+  prefixes: ['kharcha://'],
+  config: { screens: { Home: '', AddEntry: 'add' } },
+  getStateFromPath(path) {
+    const [route, query = ''] = path.replace(/^\/+/, '').split('?');
+    if (route.replace(/\/+$/, '') !== 'add') return undefined;
+    linkSeq += 1;
+    return {
+      routes: [
+        { name: 'Home' },
+        { name: 'AddEntry', params: { prefill: { ...parseAddLink(query), id: `link-${Date.now()}-${linkSeq}` } } },
+      ],
+    };
+  },
 };
 
 export default function App() {
@@ -42,7 +63,7 @@ export default function App() {
         <AppProvider>
           <ProProvider>
           <ToastProvider>
-            <NavigationContainer theme={navTheme}>
+            <NavigationContainer theme={navTheme} linking={linking}>
               <RootNavigator />
             </NavigationContainer>
             <StatusBar style="dark" />
