@@ -15,7 +15,20 @@ import { snapshotToCsv } from '../src/backup/csv.js';
 import { evaluate, isExpr } from '../src/support/calc.js';
 import { computeSplit, splitByWeights } from '../src/db/split.js';
 import { applyFilters, buildReport, change, cumulative, UNCATEGORISED } from '../src/db/report.js';
+import { PRO_GRACE_MS, withinGrace, withTimeout } from '../src/support/proState.js';
 import { buildHaSummary, checkHaAddress, parseAddLink } from '../src/integrations/haSummary.js';
+
+// Remembered Pro: kept through a trip offline, dropped after the grace period.
+{
+  const now = Date.now();
+  assert.equal(withinGrace(null, now), false);
+  assert.equal(withinGrace({ at: now }, now), false);
+  assert.equal(withinGrace({ token: 't', at: now - PRO_GRACE_MS + 1000 }, now), true);
+  assert.equal(withinGrace({ token: 't', at: now - PRO_GRACE_MS }, now), false);
+  assert.equal(withinGrace({ token: 't', at: now + PRO_GRACE_MS }, now), false); // clock moved back
+  assert.equal(await withTimeout(Promise.resolve(1), 50), 1);
+  await assert.rejects(withTimeout(new Promise(() => {}), 10), /timeout/);
+}
 
 // Minimal expo-sqlite-shaped adapter.
 function adapter() {

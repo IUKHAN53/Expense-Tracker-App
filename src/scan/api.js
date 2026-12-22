@@ -36,6 +36,7 @@ export async function scanReceipt(uri, { token, currency, categories }) {
       method: 'POST', body: form, headers: { Accept: 'application/json' }, signal: ctrl.signal,
     });
     const body = await res.json().catch(() => ({}));
+    if (res.ok && !body.scan) throw new Error('Reply was cut off.');
     if (res.ok) return { ok: true, scan: body.scan, freeLeft: body.free_left, pro: body.pro };
     if (res.status === 429) return { ok: false, code: 'error', message: 'Too many scans in a row. Wait a minute and try again.' };
     return {
@@ -45,7 +46,13 @@ export async function scanReceipt(uri, { token, currency, categories }) {
       freeLeft: body.free_left,
     };
   } catch {
-    return { ok: false, code: 'offline', message: 'Scanning needs an internet connection. Check it and try again.' };
+    return {
+      ok: false,
+      code: 'offline',
+      message: ctrl.signal.aborted
+        ? 'Your internet is too slow to send the photo right now. Try again with a better signal.'
+        : 'Scanning needs a working internet connection. Check it and try again.',
+    };
   } finally {
     clearTimeout(timer);
   }

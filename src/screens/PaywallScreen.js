@@ -17,13 +17,18 @@ const periodLabel = (p) => (p === 'P1Y' ? 'year' : p === 'P1M' ? 'month' : p ===
 export default function PaywallScreen({ navigation }) {
   const insets = useSafeAreaInsets();
   const toast = useToast();
-  const { pro, plans, ready, error, buy, restore } = usePro();
+  const { pro, plans, ready, error, buy, restore, loadPlans } = usePro();
   const [chosen, setChosen] = useState(null);
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
     if (!chosen && plans.length) setChosen(plans[0].id);
   }, [plans, chosen]);
+
+  // Prices can be missing if the app started offline.
+  useEffect(() => {
+    if (ready && !plans.length) loadPlans();
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     if (pro) {
@@ -50,7 +55,8 @@ export default function PaywallScreen({ navigation }) {
     setBusy(true);
     const ok = await restore();
     setBusy(false);
-    if (!ok) toast.info('No Kharcha Pro subscription found on this Google account.');
+    if (ok === null) toast.error('Couldn’t reach Google Play. Check your internet and try again.');
+    else if (!ok) toast.info('No Kharcha Pro subscription found on this Google account.');
   };
 
   return (
@@ -74,6 +80,11 @@ export default function PaywallScreen({ navigation }) {
           {!ready ? <ActivityIndicator color={colors.ink} style={{ padding: 24 }} /> : null}
           {ready && !plans.length ? (
             <Text style={styles.note}>{error || 'Plans aren’t available right now. Make sure you installed Kharcha from Google Play.'}</Text>
+          ) : null}
+          {ready && !plans.length ? (
+            <Pressable onPress={loadPlans} hitSlop={8} accessibilityRole="button" style={{ alignSelf: 'center', padding: 8 }}>
+              <Text style={styles.link}>Try again</Text>
+            </Pressable>
           ) : null}
           {plans.map((p) => {
             const on = p.id === chosen;

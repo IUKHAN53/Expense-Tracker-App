@@ -35,7 +35,7 @@ export default function ScanScreen({ route, navigation }) {
   const ccy = useCurrency();
   const toast = useToast();
   const { currency } = useApp();
-  const { pro, token } = usePro();
+  const { pro, token, loaded, restore } = usePro();
 
   const [phase, setPhase] = useState('pick'); // pick | reading | review
   const [photo, setPhoto] = useState(null);
@@ -87,12 +87,12 @@ export default function ScanScreen({ route, navigation }) {
     }
   };
 
-  // Opened from the scan button: go straight to the camera (once lists + quota are loaded).
+  // Opened from the scan button: go straight to the camera (once lists, quota and Pro are loaded).
   useEffect(() => {
-    if (started.current || !lists.length) return;
+    if (started.current || !lists.length || !loaded) return;
     started.current = true;
     if (route.params?.source === 'camera') pick('camera');
-  }, [lists]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [lists, loaded]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const read = async (uri) => {
     setPhoto(uri);
@@ -105,7 +105,13 @@ export default function ScanScreen({ route, navigation }) {
     }
     if (!res.ok) {
       setPhase('pick');
-      if (res.code === 'paywall') return navigation.navigate('Paywall');
+      if (res.code === 'paywall') {
+        // The server disagrees with the phone: ask Play again. Only a clear "not subscribed" shows the paywall.
+        if (pro && (await restore({ strict: true })) !== false) {
+          return setError('Couldn’t confirm your Kharcha Pro subscription right now. Try again in a minute.');
+        }
+        return navigation.navigate('Paywall');
+      }
       return setError(res.message);
     }
     loadScan(res.scan);
